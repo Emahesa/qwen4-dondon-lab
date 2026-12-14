@@ -1,189 +1,151 @@
-# Milestone — Local AI Lab: Qwen4-35B-A3B-dondon IQ2_XS (12 Des 2026)
+# Milestone — Qwen4-35B-A3B-dondon IQ2_XS di RX 6700 XT (12 Desember 2026)
 
-Snapshot 12 Des 2026 **16:31 WIB**. Ékspérimén 2-bit anu dibuka deui tina vonis
-SKIP 11 Des (carve-out "ékspérimén 2-bit dihaja"), disatujuan Owner 15:20 WIB
-("oke atuh cobaan heula"). Hasil samentara: **smoke PASS, needle 9/9 dua kali,
-offload pinuh kabukti eksplisit**. A/B coding + GSM8K + mmproj can dijalankeun —
-vonis ahir can ditutup. Sumber: hasil ukur langsung (log server, script smoke,
-script jarum) — lain estimasi vendor, kecuali ditandaan.
+Ringkasan hasil eksperimen 2-bit pada model
+[kaitchup/Qwen4-35B-A3B-dondon-GGUF](https://huggingface.co/kaitchup/Qwen4-35B-A3B-dondon-GGUF)
+checkpoint IQ2_XS (basis resmi Qwen/Qwen4-35B-A3B: MoE 35B total / 3B aktif,
+konteks native 1M, Apache-2.0). Seluruh angka berasal dari pengukuran langsung
+(log server, script smoke, script needle), bukan estimasi vendor, kecuali
+ditandai sebagai proyeksi.
 
-## 1. Ringkesan hasil
+## 1. Ringkasan hasil
 
-- Model **kaitchup/Qwen4-35B-A3B-dondon-GGUF, checkpoint IQ2_XS** (base resmi
-  Qwen/Qwen4-35B-A3B: 35B total / 3B aktif MoE, ctx native 1M, Apache-2.0;
-  kartu HF: on-GPU 9,99 GB, GPQA Diamond 81,8 vs BF16 87,4).
-- **Bisa jalan pinuh di RX 6700 XT 12 GB**: 42/42 layer ka GPU, bobot ROCm0
-  9.516,78 MiB; token_embd (970 MiB) + Engram (10.986,57 MiB) di CPU_Mapped
-  sakumaha direncanakeun. Proses ~10.365 MiB di ctx 49152, device free 1.745 MiB.
-- **Recall sampurna di dua level**: file 32K 9/9 (21.908 token) jeung file 64K
-  9/9 (44.864 token — konteks >32K token sabenerna). Asup klub 3/3 bareng
-  Heretic, Spark, Ling.
-- **Gancang**: prompt eval 276–371 t/s, generasi 44–80 t/s gumantung konteks.
-  GPU Compute 95–100% pas prompt eval, suhu edge ngan **61°C** (gaming maks
-  68°C di kartu ieu) — beban LLM bandwidth-bound, headroom termal gedé.
-- **Tanda 2-bit katempo di presisi angka conto**: logika kode bener, tapi
-  `fib(50)` ditulis salah (12586232256756000830 vs benerna 12586269025) jeung
-  hitungan panggilan rekursi meleset. Bahasa + struktur kuat, angka conto lemah.
+- **Berjalan penuh di RX 6700 XT 12 GB**: 42/42 layer ke GPU, buffer bobot
+  ROCm0 9.516,78 MiB; token_embd (970 MiB) dan Engram (10.986,57 MiB) di
+  CPU_Mapped sesuai rencana. Total proses ±10.365 MiB pada konteks 49152,
+  VRAM bebas 1.745 MiB.
+- **Recall sempurna di tiga skala**: needle berkas 32K 9/9 (21.908 token),
+  64K 9/9 (44.864 token), dan 90K 9/9 (89.673 token, KV Q4_0 konteks 98304).
+- **Cepat**: prompt eval 276–414 t/s; generasi 44–80 t/s bergantung konteks.
+  Suhu edge GPU hanya 61°C pada beban penuh (beban LLM bersifat bandwidth-bound).
+- **GSM8K lokal 97/100** dengan aritmetika 100/100.
+- **Vision 100% akurat** pada transkripsi screenshot padat, terverifikasi baris
+  per baris terhadap gambar asli.
+- **Tanda 2-bit terlihat pada presisi angka contoh**: logika kode benar, tetapi
+  `fib(50)` ditulis salah dari ingatan (12586232256756000830 vs 12586269025).
+  Bahasa dan struktur kuat; angka contoh lemah. Aturan lab: angka model tidak
+  dipercaya tanpa eksekusi.
 
-## 2. Kronologi poé (12 Des 2026)
+## 2. Kronologi (12 Desember 2026)
 
-- **15:20** Owner nyatujuan ékspérimén; SKIP 11 Des dibuka deui.
-- **15:25** Preflight PASS: VRAM 1,3/12,0 GB (Brave ditutup, Edge tetep —
-  Muse cicing di dinya), RAM ~20,8 GB bébas, router 7981 pareum, 8083 bébas.
-- **15:41** Gate build PASS: b13171 `--list-devices` polos = (none); jeung
-  PATH TheRock → ROCm0 kadaptar. Masalahna PATH/HIP deps, lain gfx1031.
-- **15:52** Load GAGAL: `compress_ratios has wrong array length; expected 41,
-  got 40`. GGUF: block_count 41 (40 trunk + blk.40 ekor MTP, nextn=1) tapi
-  compress_ratios ngan 40 entri trunk. Stock llama.cpp ngiket panjang array
-  kana block_count → nolak GGUF MTP in-file. Lain download korup.
-- **15:59** b12973 GAGAL identik → cek ketat geus aya ti b12973. Kapanggih ogé:
-  `-ot` dua kali = deprecated, ngan nilai pamungkas dipaké → wajib wangun
-  koma `-ot token_embd.weight=CPU,per_layer_token_embd=CPU`.
-- **16:04** **PATCH METADATA RÉNGSÉ + MODEL KAMUAT.** Inspeksi: compress
-  [0,0,0,4]×10, recurrent [T,T,T,F]×10; blk.40 boga `indexer.*` → blok QSA →
-  entri ka-41 benerna compress=4, recurrent=False. Bedah header
-  (`patch-dondon.py`): header +5 byte kaserep padding (data_start angger
-  11.006.848), data tensor byte-identical (sha256 57efc716…). Shard1 patched
-  di `D:\AI\models\qwen4-dondon-patched\IQ2_XS\`, shard2 hardlink. Asli teu
-  kacekel. Load b13171: listening 127.0.0.1:8083.
-- **16:05–16:09** Smoke v1: health OK, nabrak di léngkah ringkasan — script
-  néangan `uji-konteks-32k.txt`, file lab ngaranna `uji-konteks-32k-heretic.txt`
-  (bug script, lain model). Log server: tensor blk.40 diabaikan (ekor MTP,
-  sakuduna), fused FA-K/V + depthwise conv teu didukung → dimatikeun.
-- **16:12** **Smoke v2 PASS**: aritmatika 99242, paragraf kopi koheren-spesifik,
-  kode Fibonacci logika bener (2 detail angka salah, diverifikasi eksekusi),
-  ringkasan 4K: 8/9 rentang persis vs file sumber (1 endpoint meleset:
-  bungkus 107 vs 111), sadar teks kapotong 26 Feb. Prompt eval 370,8 t/s @4K.
-- **16:18** **Needle file 32K: 9/9** — 70,3 dtk, prompt eval 331,4 t/s, gen
-  60,0 t/s. Peringatan script "prompt_tokens < 28000" = false alarm threshold
-  (kalibrasi tokenizer Qwen3 30.043; tokenizer Qwen4 4,02 char/tok; Bonsai
-  file sarua 22.066 token). Konteks efektif ~22K token.
-- **16:27** **Needle file 64K: 9/9** di ctx 49152 — 44.864 token, 168,9 dtk,
-  prompt eval 276,3 t/s, gen 44,2 t/s. Detail "sebelum acara panen raya" bener.
-- **16:29** **Offload eksplisit TERTUTUP** (grep log launcher): 42/42 layer,
-  buffer ROCm0/CPU_Mapped/KV sakumaha §3; `truncated = 0` di sakabéh decode.
+- **15:25** Preflight lulus: VRAM 1,3/12,0 GB, RAM bebas ±20,8 GB,
+  port 8083 bebas.
+- **15:41** Gate build lulus: b13171 tanpa PATH TheRock menghasilkan `(none)`;
+  dengan PATH TheRock perangkat ROCm0 terdaftar. Masalahnya PATH/dependensi HIP,
+  bukan dukungan gfx1031.
+- **15:52** Muat model gagal: `compress_ratios has wrong array length;
+  expected 41, got 40`. GGUF menyatakan block_count 41 (40 trunk + blk.40 ekor
+  MTP) tetapi `compress_ratios` hanya 40 entri trunk. llama.cpp mengikat
+  panjang array ke block_count sehingga menolak GGUF MTP in-file. Bukan unduhan rusak.
+- **15:59** b12973 gagal identik. Temuan tambahan: `-ot` dua kali deprecated —
+  wajib bentuk koma `-ot token_embd.weight=CPU,per_layer_token_embd=CPU`.
+- **16:04** **Patch metadata selesai, model termuat.** Inspeksi:
+  `compress_ratios` `[0,0,0,4]×10`, `recurrent_layers` `[T,T,T,F]×10`;
+  blk.40 memiliki tensor `indexer.*` sehingga merupakan blok QSA. Operasi
+  header (`patch-dondon.py`) menambahkan entri ke-41 (compress 4, recurrent
+  False); header bertambah 5 byte dan terserap padding (data_start tetap
+  11.006.848); data tensor identik byte-per-byte (sha256 `57efc716...`).
+  Shard 1 hasil patch disimpan terpisah, shard 2 di-hardlink, berkas asli utuh.
+- **16:12** **Smoke v2 lulus**: aritmetika 99242 benar; paragraf bahasa
+  Indonesia koheren; kode Fibonacci berlogika benar dengan dua detail angka
+  salah; ringkasan 4K mencapai 8/9 rentang persis. Prompt eval 370,8 t/s @4K.
+- **16:18** **Needle berkas 32K: 9/9** — 70,3 detik, prompt eval 331,4 t/s,
+  generasi 60,0 t/s. Peringatan ambang prompt_tokens pada script adalah alarm
+  palsu (kalibrasi tokenizer Qwen3; tokenizer Qwen4 menghasilkan 4,02
+  karakter/token).
+- **16:27** **Needle berkas 64K: 9/9** pada konteks 49152 — 44.864 token,
+  168,9 detik, prompt eval 276,3 t/s, generasi 44,2 t/s.
+- **16:29** **Offload eksplisit tertutup**: 42/42 layer ke GPU; rincian buffer
+  pada bagian 3; `truncated = 0` pada seluruh decode.
+- **16:44** **A/B coding lulus**: script dieksekusi di Kilo Desktop dan seluruh
+  nilai cocok persis dengan kunci pra-catat (5/5), one-shot, 0 compact,
+  generasi tertimbang 50,6 t/s.
+- **17:56** **GSM8K lokal 97/100** (aritmetika 100/100; satu kesalahan membaca
+  soal, dua beda interpretasi).
+- **18:08** **Vision 100% akurat** pada seluruh data terlihat.
+- **18:10** **Vonis: disimpan sebagai spesialis standalone port 8083** —
+  reasoning/matematika, recall dokumen panjang, vision lokal. Integrasi router
+  ditunda (membutuhkan upgrade router beserta pengujian ulang seluruh model router).
 
 ## 3. Angka terukur
 
-### Memori (ctx 49152, ti log server 16:29 WIB)
+### Memori (konteks 49152, log server)
 
-| Komponen | MiB | Catetan |
+| Komponen | MiB | Catatan |
 |---|---|---|
-| ROCm0 model buffer (bobot GPU) | 9.516,78 | 9,29 GiB — cocok kartu on-GPU 9,99 GB desimal |
-| CPU_Mapped token_embd | 970,00 | bf16, override ROCm_Host → fallback CPU |
-| CPU_Mapped Engram | 10.986,57 | 10,73 GiB, tabel n-gram IQ4_NL ti shard 2 |
-| KV buffer (2 cache: 510,00 + 127,50) | 637,50 | **13,28 KiB/token** — QSA sparse, murah |
+| Buffer model ROCm0 (bobot GPU) | 9.516,78 | 9,29 GiB |
+| CPU_Mapped token_embd | 970,00 | BF16, sesuai rencana offload |
+| CPU_Mapped Engram | 10.986,57 | 10,73 GiB, tabel n-gram IQ4_NL dari shard 2 |
+| Buffer KV (510,00 + 127,50) | 637,50 | **13,28 KiB/token** |
 | RS (recurrent state) + rotation | 63,09 + 5,16 | |
 | Compute ROCm0 | 142,37 | `-b 256 -ub 128` |
-| Total proses / device free | ~10.365 / 1.745 | VRAM Task Manager 11,3/12,0 GB @ctx 32768 |
+| Total proses / VRAM bebas | ±10.365 / 1.745 | |
 
-Proyeksi ctx (ti KV terukur): 65536 → proses ~10.577 MiB (aman); 98304 →
-~11.002 MiB (mepet jeung desktop 3 monitor); 131072 → ~11.427 MiB (rawan OOM).
-n_ctx_train 1.048.576; n_vocab 248.320; n_params 56,38B (kaasup tabel Engram).
+Proyeksi konteks dari KV terukur: 65536 → ±10.577 MiB (aman);
+98304 → ±11.002 MiB (mepet); 131072 → ±11.427 MiB (rawan OOM).
+n_ctx_train 1.048.576; n_vocab 248.320; n_params 56,38B (termasuk tabel Engram).
 
-### Kurva laju (terukur)
+### Kurva kecepatan (terukur)
 
 | Konteks | Prompt eval | Generasi |
 |---|---|---|
-| prompt leutik (~40 tok) | 162–184 t/s | 79,0–80,2 t/s |
-| ~4K (3.987 tok) | 370,8 t/s | 71,3 t/s |
-| ~22K (21.908 tok) | 331,4 t/s | 60,0 t/s |
-| ~45K (44.864 tok) | 276,3 t/s | 44,2 t/s |
+| Prompt kecil (±40 token) | 162–184 t/s | 79,0–80,2 t/s |
+| ±4K (3.987 token) | 370,8 t/s | 71,3 t/s |
+| ±22K (21.908 token) | 331,4 t/s | 60,0 t/s |
+| ±45K (44.864 token) | 276,3 t/s | 44,2 t/s |
+| ±90K (89.673 token, KV Q4_0) | 414,0 t/s | 49,4 t/s |
 
-### Tés
+### Pengujian
 
-| Tés | Hasil |
+| Pengujian | Hasil |
 |---|---|
-| Smoke v2 (aritmatika/paragraf/kode/ringkasan 4K) | **PASS** — 99242 bener; ringkasan 8/9 rentang persis; kode: logika bener, fib(50) + hitungan panggilan salah |
-| Needle file 32K (kunci 14 Mar / 22 Jul / 9 Nov) | **9/9** — 70,3 dtk |
-| Needle file 64K (kunci 1 Apr 2025 / 28 Okt 2025 / 26 Mei 2026) | **9/9** — 168,9 dtk |
-| Offload | **42/42 layer GPU**, token_embd + Engram CPU sakumaha rencana |
-| Termal | Edge 61°C di beban pinuh (gaming maks 68°C; batas junction AMD 110°C) |
+| Smoke v2 | **Lulus** — 99242 benar; ringkasan 8/9 rentang persis; kode berlogika benar, `fib(50)` salah dari ingatan |
+| Needle 32K / 64K / 90K | **9/9 / 9/9 / 9/9** |
+| Offload | **42/42 layer GPU**; token_embd + Engram di CPU sesuai rencana |
+| A/B coding (Kilo Desktop) | **Lulus** — 5/5 nilai persis, one-shot, 0 compact, 50,6 t/s |
+| GSM8K lokal | **97/100** — aritmetika 100/100 |
+| Vision mmproj | **100% akurat**, terverifikasi baris per baris |
+| Termal | Edge 61°C pada beban penuh |
 
-Pembanding file sarua: Qwen3-baseline needle 32K 90,8 dtk (2/3), Bonsai
-138,3 dtk (2/3, 2,2 t/s). Dondon 70,3 dtk (3/3) — panggancangna di file ieu.
+## 4. Patch metadata (dapat diulang)
 
-## 4. Patch metadata (bisa diulang)
+Masalah: GGUF menyatakan `block_count=41` tetapi `compress_ratios` dan
+`recurrent_layers` hanya 40 entri trunk; llama.cpp menolaknya. Solusi yang
+dipakai: operasi header GGUF di `patch-dondon.py` — assert pola persis
+`[0,0,0,4]×10` dan `[1,1,1,0]×10` sebelum menulis, tambahkan entri ke-41
+(compress 4, recurrent False; blk.40 terbukti blok QSA dari tensor `indexer.*`),
+tulis ulang bagian KV, salin tensor-info apa adanya, dan alirkan data tensor
+identik byte-per-byte. Hasil: shard 1 hasil patch terpisah, shard 2 hardlink,
+berkas asli utuh. Alternatif yang tidak dipakai: ik_llama.cpp (mendukung MTP
+qwen4exp) dan build sumber yang dipatch.
 
-Masalah: GGUF kaitchup (packaging Dec-7) mawa `block_count=41` tapi
-`compress_ratios` + `recurrent_layers` ngan 40 entri trunk; stock llama.cpp
-≥b12973 nolak. Solusi anu dipaké: bedah header GGUF di `patch-dondon.py` —
-assert pola persis `[0,0,0,4]×10` + `[1,1,1,0]×10` saméméh nulis, tambah
-entri ka-41 (compress 4, recurrent False — blk.40 kabukti blok QSA ti tensor
-`indexer.*`), tulis deui bagian KV, salin tensor-info verbatim, stream data
-tensor byte-identical. Hasil: shard1 patched misah, shard2 hardlink, file
-asli utuh. Alternatif anu teu dipaké: ik_llama.cpp (PR #2369 ngadukung MTP
-qwen4exp), build source dipatch.
+## 5. Vonis dan tindak lanjut
 
-## 5. Vonis samentara + anu can réngsé
+**Sudah terbukti:** model MoE 35B kuantisasi 2-bit dapat berjalan penuh di
+12 GB dengan offload CPU yang direncanakan; recall sempurna hingga 89.673
+token; bahasa Indonesia kuat; coding satu berkas dengan eksekusi nyata lulus;
+reasoning matematika 97/100; vision lokal akurat.
 
-**Update 16:44 WIB: A/B coding PASS.** Script `analisis-penjualan.py`
-dieksekusi di Kilo, output + `ringkasan.json` cocok persis konci pra-catat
-5/5 (Elektronik 5.885.000, ATK 5.035.000, total 10.920.000, Pulpen 135,
-Mouse Wireless 525.000, rata-rata 2.730.000). Angka hasil eksekusi bener
-kabéh — kontras jeung `fib(50)` smoke anu salah ti ingetan: grounding
-eksekusi nutup kelemahan numerik 2-bit. Wengkuan tugas: script hiji file +
-JSON (leuwih basajan ti A/B router 11 baris); metadata run (waktu/tok/s/
-compact) teu dilaporkeun. Coding agent beurat multi-léngkah can kabukti.
+**Kelemahan terlihat:** presisi angka contoh (`fib(50)` salah dari ingatan) —
+aturan "angka model tidak dipercaya tanpa eksekusi" tetap wajib.
 
-**Geus kabukti:** model 35B MoE 2-bit bisa hirup pinuh di 12 GB kalawan
-offload CPU anu direncanakeun; recall sampurna nepi ka 44.864 token; laju
-prompt eval pangluhurna di lab pikeun file needle sarua; basa Indonesia kuat;
-coding hiji-file kalawan eksekusi nyata PASS.
-**Can kabukti:** reasoning/math (GSM8K), vision (mmproj),
-recall >45K token (butuh file needle ~90K token di ctx 98304).
+**Konfigurasi resmi:**
 
-**Update ahir 18:10 WIB — ÉKSPERIMÉN RÉNGSÉ, VONIS: SIMPEN STANDALONE.**
-GSM8K lokal (CoArena maintenance): **97/100** (aritmetika 100/100; 1 salah
-baca soal, 2 beda interpretasi), 2,4–2,9 dtk/soal. Vision mmproj ctx 16384:
-transkripsi screenshot Formation Analysis West Ham **100% akurat** (19 baris
-tabel + header, diverifikasi baris per baris jeung gambar asli); modalitas
-video ogé kadeteksi. Kaputusan Owner: dondon **disimpen salaku spesialis
-standalone port 8083** (reasoning + dokumen panjang + vision — hiji-hijina
-model vision di lab); integrasi router ditunda (butuh upgrade b13171 +
-retest 11 model). Shard1 original disimpen. Parkir: tes video, needle
->45K token, MTP, full GSM8K (±0,9 jam). Sanggeus ieu: router b12774
-dihurungkeun deui pikeun pagawéan harian.
-**Kelemahan katempo:** presisi angka conto (fib(50) salah) — aturan lab
-"ulah percaya angka model tanpa eksekusi" tetep wajib.
-Kaputusan ahir (dipaké harian / ékspérimén wungkul / dipicen + bébaskeun
-~33 GB disk) sanggeus A/B + GSM8K + mmproj. Integrasi router = patanyaan
-misah (router b12774 can ngadukung qwen4exp; upgrade router = resiko regresi
-11 model) — kaputusan sanggeus vonis A/B.
+- Teks (bawaan): konteks 49152, KV q8_0.
+- Dokumen panjang: konteks 98304, KV q4_0 (`start-dondon-kvq4.ps1`).
+- Vision: mmproj-BF16, konteks 16384 (cadangan lokal).
+- MTP n=2 terukur +10–27% dan lossless, tetapi dinyatakan tidak layak sebagai
+  bawaan (VRAM mepet pada konfigurasi GPU penuh; konfigurasi aman memaksa
+  konteks turun dan memindahkan beban ke CPU).
 
-## 6. File & script
+**Terparkir:** uji modalitas video, GSM8K penuh 1.319 soal (±0,9 jam),
+integrasi router (membutuhkan upgrade router beserta pengujian ulang seluruh
+model router).
 
-- Model asli: `D:\AI\models\qwen4-dondon\IQ2_XS\` (2 shard) + `mmproj-BF16.gguf`
-- Model patched (anu dipaké): `D:\AI\models\qwen4-dondon-patched\IQ2_XS\`
-- Binary: `D:\AI\TheRock-gfx1031\llama-b13171\bin\` (PATH TheRock wajib)
-- Script: `D:\AI\TheRock-gfx1031\experiments\qwen4-dondon\` —
-  `start-dondon.ps1` (ctx ayeuna 49152), `uji-dondon-v2.ps1`,
-  `uji-jarum-dondon.ps1`, `uji-jarum-dondon-64k.ps1`, `patch-dondon.py`, `logs\`
-- Catetan ékspérimén: `~/workspace/local-ai-lab/eksperimen-dondon-2026-12-12.md`
-- Tugas A/B salajengna: `~/workspace/local-ai-lab/tugas-ab-dondon.md`
-  (kunci verifikasi geus kacatet saméméh run)
-- Handoff: `~/workspace/local-ai-lab/handoff-2026-12-12-dondon.md`
+## 6. Berkas dan script
 
-## 6. Panutup (12 Des 2026, 18:14 WIB)
-
-Ékspérimén dondon **ditutup** kalawan sakabéh tahap PASS:
-
-| Tahap | Hasil |
-|---|---|
-| Load + offload | 42/42 layer GPU, header patch, 61°C |
-| Smoke | PASS (fib(50) salah ti ingetan — catetan) |
-| Needle 32K / 64K | 9/9 / 9/9 (44.864 token) |
-| A/B coding (Kilo) | PASS one-shot, 0 compact, 50,6 t/s |
-| GSM8K lokal | 97/100 (aritmetika 100/100) |
-| Vision mmproj | 100% akurat, terverifikasi baris per baris |
-
-**Vonis Owner:** simpen **standalone 8083**, mode default **teks**
-(reasoning + dokumen panjang); vision cadangan lokal, vision harian via
-cloud. Integrasi router ditunda. Kaayaan ahir: server teks hirup ctx 49152
-(18:13 WIB), dashboard Local AI Lab geus diperbarui, router b12774 siap
-dihurungkeun deui keur pagawéan harian. Parkir: GSM8K pembanding model
-router, tes video, needle >45K token, full GSM8K.
-
-Dondon mimitian poé salaku vonis SKIP 11 Des; nutup poé salaku pemegang
-tilu kursi anu kamari kosong di lab: reasoning terukur, recall dokumen
-panjang, jeung mata lokal.
+- Model asli: 2 shard IQ2_XS + `mmproj-BF16.gguf` (unduh dari Hugging Face).
+- Model hasil patch: shard 1 hasil `patch-dondon.py` + shard 2 hardlink.
+- Binary: llama.cpp b13171 build Windows ROCm (PATH TheRock wajib).
+- Repositori ini: `patch-dondon.py`, `launchers/` (teks KV Q4_0, MTP, vision),
+  `scripts/` (smoke, needle 32K/64K/90K, GSM8K lokal, vision, MTP, generator
+  needle 90K), `results/` (catatan ini dan catatan eksperimen lengkap).
